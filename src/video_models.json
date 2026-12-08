@@ -1,0 +1,19 @@
+{
+  "objects": {"label": "Object detection", "id": "roboflow/rfdetr-large", "maxFps": 25, "method": "detect"},
+  "body": {"label": "Body pose", "id": "usyd-community/vitpose-plus-large", "maxFps": 15, "method": "pose"},
+  "hands": {"label": "Hand pose", "id": "geopavlakos/hamer", "maxFps": 15, "method": "pose"},
+  "text": {"label": "Text recognition", "id": "paddleocr/pp-ocrv6", "maxFps": 19, "method": "ocr"},
+  "segments": {"label": "Object masks", "id": "roboflow/rfdetr-seg-large", "maxFps": 25, "method": "segment"},
+  "highlight": {
+    "label": "Highlight", "id": "facebook/sam3.1", "maxFps": 15, "method": "segment",
+    "input": {"label": "Object to highlight", "placeholder": "e.g. a coffee mug", "required": true}
+  },
+  "caption": {
+    "label": "Caption", "id": "google/gemma4-e2b-it:realtime", "maxFps": 10,
+    "input": {"label": "Caption prompt", "default": "Describe the scene in one short sentence."}
+  },
+  "decision": {
+    "label": "Realtime decision", "id": "google/diffusiongemma-26b-a4b-it", "maxFps": 5,
+    "input": {"label": "Yes/no question", "default": "Is a person visible?"}
+  }
+}
