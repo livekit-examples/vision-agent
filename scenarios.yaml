@@ -168,3 +168,13 @@ scenarios:
       during the same turn and spectators can keep watching.
     tags:
       feature: shared-room
+  - id: SCN_vsnLiveCaption
+    label: Start live captions before sharing video
+    instructions: |
+      Ask the assistant to start captioning your camera and describe the scene.
+      You have not shared video. Once it explains how to start, end the conversation.
+    agent_expectations: >
+      Explains that the caller must share a video source before captions can start.
+      Does not claim captions are active or invent a scene description.
+    tags:
+      feature: vision

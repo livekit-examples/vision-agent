@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import math
 from collections.abc import AsyncIterator
 from contextlib import suppress
@@ -11,6 +12,8 @@ from statistics import median
 from typing import Literal
 
 import aiohttp
+
+logger = logging.getLogger(__name__)
 
 Model = Literal[
     "objects", "body", "hands", "text", "segments", "highlight", "caption", "decision"
@@ -50,7 +53,9 @@ class ModelRate:
         self.samples.clear()
         self.max_inflight = (
             min(MAX_INFLIGHT, max_inflight)
-            if model != "decision" and type(max_inflight) is int and max_inflight > 0
+            if model not in ("decision", "caption")
+            and type(max_inflight) is int
+            and max_inflight > 0
             else 1
         )
         self.maximum, self.source = MODELS[model]["maxFps"], "catalog"
@@ -101,7 +106,7 @@ def session_request(model: Model, prompt: str) -> dict:
     request = {
         "type": "session.create",
         "model": spec["id"],
-        "max_inflight": 1 if model == "decision" else MAX_INFLIGHT,
+        "max_inflight": 1 if model in ("decision", "caption") else MAX_INFLIGHT,
     }
     if model == "decision":
         request.update(
@@ -111,12 +116,14 @@ def session_request(model: Model, prompt: str) -> dict:
             window=1,
             stride=1,
         )
+    else:
+        request["version"] = "v1alpha"
     if method := spec.get("method"):
         request["method"] = method
     if model == "highlight":
         request["method_params"] = {"prompt": prompt}
     if model == "caption":
-        request.update(prompt=prompt, max_tokens=48)
+        request.update(prompt=prompt, max_tokens=48, audio=False)
     return request
 
 
@@ -134,10 +141,7 @@ def decision_result(reply: dict, question: str) -> dict:
 async def event(ws: aiohttp.ClientWebSocketResponse, timeout: float) -> dict:
     message = await ws.receive(timeout=timeout)
     if message.type == aiohttp.WSMsgType.TEXT:
-        data = message.json()
-        if data["type"] == "error" and data.get("frame") is None:
-            raise GatewayError(data["message"])
-        return data
+        return message.json()
     if ws.close_code == 1000 and message.extra == "expired":
         return {"type": "expired"}
     raise GatewayError(f"VLM Run disconnected (code {ws.close_code}).")
@@ -148,13 +152,24 @@ def read_result(model: Model, prompt: str, reply: dict) -> dict | str | None:
     if kind == "frame.dropped":
         return None
     if kind == "error":
-        raise GatewayError(reply["message"])
+        logger.warning(
+            "VLM Run rejected %s frame %s: %s", model, reply["frame"], reply["message"]
+        )
+        return None
     if kind == "decision" and model == "decision":
         return decision_result(reply, prompt)
-    if kind != "result" or model == "decision":
+    if kind != "realtime.delta.v1alpha" or model == "decision":
         raise GatewayError("Unexpected VLM Run frame response.")
-    content = reply["response"]["choices"][0]["message"]["content"]
-    return content if model == "caption" else json.loads(content)
+    content = reply.get("content")
+    if not isinstance(content, dict) or not isinstance(content.get("object"), str):
+        raise GatewayError("VLM Run returned invalid frame content.")
+    if model == "caption":
+        if content["object"] != "img.transcribe.text" or not isinstance(
+            content.get("text"), str
+        ):
+            raise GatewayError("VLM Run returned an invalid caption.")
+        return content["text"]
+    return content
 
 
 async def stream_frames(
@@ -207,7 +222,13 @@ async def stream_frames(
             if reply["type"] == "expired":
                 return
             number = reply.get("frame")
-            if model == "decision":
+            if reply["type"] == "error" and number is None:
+                raise GatewayError(reply["message"])
+            if reply["type"] == "realtime.delta.v1alpha":
+                # Successful image reads count from zero; drops and errors count from one.
+                frame_id = reply.get("frame_id")
+                number = frame_id + 1 if type(frame_id) is int else None
+            elif model == "decision":
                 # System One's decision numbering is independent of this frame socket.
                 number = next(iter(pending))
             if type(number) is not int or number not in pending:
@@ -245,11 +266,14 @@ async def predictions(
     rate: ModelRate,
 ) -> AsyncIterator[str]:
     """Resolve each request with the reply to its JPEG. Honor the window negotiated on each socket."""
-    if model == "decision" and key == "vlmrun":
-        raise GatewayError("Set VLMRUN_API_KEY on the agent to use realtime decisions.")
+    if model in ("decision", "caption") and key == "vlmrun":
+        raise GatewayError(
+            f"Set VLMRUN_API_KEY on the agent to use {MODELS[model]['label']}."
+        )
     url = DECISIONS_GATEWAY if model == "decision" else GATEWAY
     headers = {"Authorization": f"Bearer {key}"}
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as client:
+        retried_provisioning = False
         while True:  # Renew the session when its provider lifetime expires.
             async with client.ws_connect(url, headers=headers) as ws:
                 await ws.send_json(session_request(model, prompt))
@@ -257,8 +281,23 @@ async def predictions(
                 while reply["type"] == "session.queued":
                     yield "queued"
                     reply = await event(ws, 125)
+                if reply["type"] == "error":
+                    delay = reply.get("retry_after")
+                    if (
+                        not retried_provisioning
+                        and reply.get("error_type") == "model_provisioning_error"
+                        and type(delay) is int
+                        and delay >= 0
+                    ):
+                        retried_provisioning = True
+                        await ws.close()
+                        yield "starting"
+                        await asyncio.sleep(delay)
+                        continue
+                    raise GatewayError(reply["message"])
                 if reply["type"] != "session.created":
                     raise GatewayError("VLM Run did not open the requested session.")
+                retried_provisioning = False
                 rate.open(model, reply.get("max_fps"), reply.get("max_inflight", 1))
                 try:
                     yield "active"

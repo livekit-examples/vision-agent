@@ -1,4 +1,4 @@
-"""Searchable, room-scoped memory of Gemma's sampled video captions."""
+"""Searchable, room-scoped memory of sampled video captions."""
 
 import os
 import sqlite3

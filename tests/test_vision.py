@@ -49,6 +49,7 @@ class TestVideoModels(unittest.IsolatedAsyncioTestCase):
         self.negotiated = {}
         self.manual = {}
         self.dropped = set()
+        self.provisioning_errors = 0
         self.probability = 0.0
         self.packets = asyncio.Queue()
         self.closed = asyncio.Queue()
@@ -116,6 +117,29 @@ class TestVideoModels(unittest.IsolatedAsyncioTestCase):
         model = create["model"]
         decision = model == MODELS["decision"]["id"]
         self.assertEqual(request.path, "/ws/systemone" if decision else "/ws")
+        if decision:
+            self.assertNotIn("version", create)
+        else:
+            self.assertEqual(create["version"], "v1alpha")
+        self.assertNotIn("input", create)
+        if model == MODELS["caption"]["id"]:
+            self.assertEqual(model, "vlm-run/live-preview")
+            self.assertIs(create["audio"], False)
+            self.assertEqual(create["max_inflight"], 1)
+            self.assertTrue(create["prompt"])
+        else:
+            self.assertNotIn("audio", create)
+        if self.provisioning_errors:
+            self.provisioning_errors -= 1
+            await ws.send_json(
+                {
+                    "type": "error",
+                    "error_type": "model_provisioning_error",
+                    "retry_after": 0,
+                    "message": "Starting replica",
+                }
+            )
+            return ws
         if model == MODELS["caption"]["id"] and model not in self.manual:
             await ws.send_json({"type": "error", "message": "Account key required"})
             return ws
@@ -158,16 +182,11 @@ class TestVideoModels(unittest.IsolatedAsyncioTestCase):
                     continue
                 await ws.send_json(
                     {
-                        "type": "result",
-                        "frame": number,
-                        "response": {
-                            "choices": [
-                                {
-                                    "message": {
-                                        "content": '{"items":[{"label":"cup","bbox_xywh":[0,0,1,1]}]}'
-                                    }
-                                }
-                            ]
+                        "type": "realtime.delta.v1alpha",
+                        "frame_id": number - 1,
+                        "content": {
+                            "object": "img.detect.bboxes",
+                            "items": [{"label": "cup", "bbox_xywh": [0, 0, 1, 1]}],
                         },
                     }
                 )
@@ -220,9 +239,10 @@ class TestVideoModels(unittest.IsolatedAsyncioTestCase):
                 caption = "A person wearing a red hat walks past."
                 await self.manual[name].send_json(
                     {
-                        "type": "result",
-                        "frame": 1,
-                        "response": {"choices": [{"message": {"content": caption}}]},
+                        "type": "realtime.delta.v1alpha",
+                        "item_id": 1,
+                        "frame_id": 0,
+                        "content": {"object": "img.transcribe.text", "text": caption},
                     }
                 )
                 while not (packet := await self.packets.get()).get("frame"):
@@ -395,16 +415,12 @@ class TestVideoModels(unittest.IsolatedAsyncioTestCase):
                 else:
                     await socket.send_json(
                         {
-                            "type": "result",
-                            "frame": number,
-                            "response": {
-                                "choices": [
-                                    {
-                                        "message": {
-                                            "content": json.dumps({"number": number})
-                                        }
-                                    }
-                                ]
+                            "type": "realtime.delta.v1alpha",
+                            "item_id": 4 - number,
+                            "frame_id": number - 1,
+                            "content": {
+                                "object": "img.segment.masks",
+                                "number": number,
                             },
                         }
                     )
@@ -418,6 +434,14 @@ class TestVideoModels(unittest.IsolatedAsyncioTestCase):
                 else:
                     self.assertEqual(packet["result"]["number"], number)
             self.frame(210)
+            await self.received.get()
+            await socket.send_json(
+                {"type": "error", "frame": 4, "message": "Invalid JPEG"}
+            )
+            self.assertTrue((await self.packets.get())["dropped"])
+            self.assertEqual(self.vision.status()["models"]["highlight"], "active")
+            await asyncio.sleep(1 / run.rate.target)
+            self.frame(220)
             await self.received.get()
             # Stopping with unread frames completes outstanding futures and closes the socket.
             await self.vision.configure("highlight", False, "")
@@ -552,6 +576,15 @@ class TestVideoModels(unittest.IsolatedAsyncioTestCase):
                 )
             await self.vision.configure("decision", False, "")
             self.assertNotIn("last_decision", self.vision.status())
+
+    async def test_cold_model_reopens_after_retry_after(self):
+        self.provisioning_errors = 1
+        await self.vision.configure("objects", True, "")
+        async with ceil_timeout(4):
+            while self.vision.status()["models"]["objects"] != "active":
+                await asyncio.sleep(0.01)
+        self.assertEqual(len(self.creates), 2)
+        self.assertEqual(self.creates[0], self.creates[1])
 
     async def test_decision_requires_key(self):
         with patch.dict(os.environ, {"VLMRUN_API_KEY": ""}):

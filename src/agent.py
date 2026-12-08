@@ -66,8 +66,8 @@ class Assistant(Agent):
                 do not establish continuous presence between timestamps.
                 On an active Video models card, the publisher can adjust its Target FPS
                 slider independently. When asked about two models, name which target changes
-                and which model keeps its own setting. Highlight and other frame models can overlap up to four
-                reads on one connection. Realtime decisions use one read at a time.
+                and which model keeps its own setting. Captions and realtime decisions read one frame
+                at a time. Other models can overlap up to four reads on one connection.
                 The configured slider ceilings in FPS are {slider_limits}. A lower gateway limit
                 takes precedence, and realtime decisions also calibrate to the current session.
                 Measured FPS can be lower because of source frame
@@ -120,7 +120,7 @@ async def search_caption_memory(
     terms: list[str],
     order: Literal["earliest", "latest"] = "latest",
 ) -> dict:
-    """Find timestamped Gemma captions from this room. Public searches cover the current turn.
+    """Find timestamped video captions from this room. Public searches cover the current turn.
 
     Args:
         terms: Alternative names for the most distinctive visual detail. Any can match.

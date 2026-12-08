@@ -79,7 +79,7 @@ The companion frontend supports unlimited admin turns at `/admin#<uuid>` when it
 Set `VLMRUN_API_KEY` in the worker's `.env.local` or deployment secrets for
 account-backed inference. An empty key uses anonymous access for one public
 model at a time. Captions and realtime decisions require an account key.
-Each enabled model uses one server-side WebSocket. Each active model has its own Target FPS dial. The worker starts at up to 8 FPS, shares one sampled JPEG among models due on the same frame, and overlaps up to four reads per model on that socket, subject to the gateway’s negotiated limit. It pairs each reply with its source frame by the gateway frame number. Realtime decisions stay single-flight. The maximum targets are 25 FPS for object detection and masks, 19 for OCR, 15 for body pose, hand pose and Highlight, 10 for captions and 5 for realtime decisions. A lower limit advertised by the gateway takes precedence. Decisions can lower their ceiling further after timing the first five round trips. Each row shows FPS and average model latency over the last five seconds. Latency measures the time from sending a JPEG to receiving its reply. The preview plays the live video with the latest boxes, masks, poses, or caption.
+Each enabled model uses one server-side WebSocket. Each active model has its own Target FPS dial. The worker starts at up to 8 FPS, shares one sampled JPEG among models due on the same frame, and overlaps up to four reads per model on that socket, subject to the gateway’s negotiated limit. It pairs each reply with its source frame by the gateway frame number. Live Preview captions and realtime decisions read one frame at a time. The maximum targets are 25 FPS for object detection and masks, 19 for OCR, 15 for body pose, hand pose and Highlight, 10 for captions and 5 for realtime decisions. A lower limit advertised by the gateway takes precedence. Decisions can lower their ceiling further after timing the first five round trips. Each row shows FPS and average model latency over the last five seconds. Latency measures the time from sending a JPEG to receiving its reply. The preview plays the live video with the latest boxes, masks, poses, or caption.
 
 Select **Realtime decision**, enter a yes/no question (for example, “Is a person
 visible?”), and press **Start**. The preview shows the answer and the probability
@@ -92,13 +92,14 @@ decision?” The worker uses one System One read per sampled frame while enabled
 
 ### Search past captions
 
-Start **Caption** under **Video models** while sharing video. Each successful Gemma E2B
-caption is saved to SQLite with the UTC time the worker sampled the frame, its track,
+Start **Caption** under **Video models** while sharing video. The worker sends sampled JPEGs to `vlm-run/live-preview` with `audio: false` and reads caption text from `realtime.delta.v1alpha` events. [VLM Run Realtime Live](https://docs.vlm.run/gateway/realtime-live#example)
+
+Each successful caption is saved to SQLite with the UTC time the worker sampled the frame, its track,
 frame number, model ID, and caption prompt. For details such as clothing, try the
 prompt “Describe the people and what they are wearing.”
 
 Ask by voice or text, “At what time did we see a person wearing a hat?” The agent
-searches the captions Gemma described. In the public queue, stopping or switching
+searches the saved captions. In the public queue, stopping or switching
 video preserves captions for the rest of your turn. Passing, timing out, or leaving
 clears them. Each publisher starts fresh, including admins and returning publishers.
 

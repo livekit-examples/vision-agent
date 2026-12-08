@@ -9,7 +9,7 @@
     "input": {"label": "Object to highlight", "placeholder": "e.g. a coffee mug", "required": true}
   },
   "caption": {
-    "label": "Caption", "id": "google/gemma4-e2b-it:realtime", "maxFps": 10,
+    "label": "Caption", "id": "vlm-run/live-preview", "maxFps": 10,
     "input": {"label": "Caption prompt", "default": "Describe the scene in one short sentence."}
   },
   "decision": {
